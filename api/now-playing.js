@@ -21,8 +21,16 @@ async function getAccessToken() {
   const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
   const refreshToken = process.env.SPOTIFY_REFRESH_TOKEN;
 
-  if (!clientId || !clientSecret || !refreshToken) {
-    throw new Error("Missing Spotify environment variables");
+  if (!clientId) {
+    throw new Error("Missing SPOTIFY_CLIENT_ID");
+  }
+
+  if (!clientSecret) {
+    throw new Error("Missing SPOTIFY_CLIENT_SECRET");
+  }
+
+  if (!refreshToken) {
+    throw new Error("Missing SPOTIFY_REFRESH_TOKEN");
   }
 
   const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
@@ -43,6 +51,10 @@ async function getAccessToken() {
 
   if (!response.ok) {
     throw new Error(`Spotify token error: ${JSON.stringify(data)}`);
+  }
+
+  if (!data.access_token) {
+    throw new Error("Spotify did not return access_token");
   }
 
   return data.access_token;
@@ -70,11 +82,23 @@ export default async function handler(req, res) {
       return res.status(200).send("🎵 Spotify\nNothing playing");
     }
 
-    const data = await response.json();
+    const rawText = await response.text();
 
     if (!response.ok) {
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      return res.status(200).send("🎵 Spotify\nAPI error");
+      return res.status(200).send(
+        "🎵 Spotify\nSpotify API error:\n" +
+        response.status +
+        "\n" +
+        rawText
+      );
+    }
+
+    let data;
+
+    try {
+      data = JSON.parse(rawText);
+    } catch (error) {
+      throw new Error("Could not parse Spotify response: " + rawText);
     }
 
     if (!data || !data.item) {
@@ -83,6 +107,7 @@ export default async function handler(req, res) {
     }
 
     const track = safeText(data.item.name, 60);
+
     const artists = data.item.artists
       ? data.item.artists.map((a) => safeText(a.name, 40)).join(", ")
       : "Unknown artist";
@@ -95,10 +120,15 @@ export default async function handler(req, res) {
     const text = `🎵 Spotify ${playState}\n${artists} — ${track}\n${progress} / ${duration}`;
 
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.setHeader("Cache-Control", "s-maxage=5, stale-while-revalidate=10");
+    res.setHeader("Cache-Control", "no-store");
+
     return res.status(200).send(text);
   } catch (error) {
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    return res.status(200).send("🎵 Spotify\nServer error");
+    res.setHeader("Cache-Control", "no-store");
+
+    return res.status(200).send(
+      "🎵 Spotify\nServer error:\n" + error.message
+    );
   }
 }
